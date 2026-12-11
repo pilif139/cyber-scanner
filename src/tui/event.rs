@@ -32,7 +32,9 @@ pub enum Event {
 #[derive(Clone, Debug)]
 pub enum AppEvent {
     /// Submit the setup form.
-    Submit,
+    SetupSubmit,
+    /// Start scanning the confirmed target URL.
+    StartScan(String),
     /// Quit the application.
     Quit,
 }

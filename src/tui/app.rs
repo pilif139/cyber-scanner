@@ -7,6 +7,7 @@ use ratatui::DefaultTerminal;
 #[derive(Debug)]
 pub enum Screen {
     Setup(SetupForm),
+    Scan { target_url: String },
 }
 
 impl Default for Screen {
@@ -46,6 +47,7 @@ impl App {
     pub async fn run(mut self, mut terminal: DefaultTerminal) -> color_eyre::Result<()> {
         while self.running {
             terminal.draw(|frame| frame.render_widget(&self, frame.area()))?;
+
             match self.events.next().await? {
                 Event::Tick => self.tick(),
                 Event::Crossterm(event) => match event {
@@ -57,11 +59,15 @@ impl App {
                     _ => {}
                 },
                 Event::App(app_event) => match app_event {
-                    AppEvent::Submit => self.submit(),
+                    AppEvent::SetupSubmit => self.submit(),
+                    AppEvent::StartScan(target_url) => {
+                        self.screen = Screen::Scan { target_url };
+                    }
                     AppEvent::Quit => self.quit(),
                 },
             }
         }
+
         Ok(())
     }
 
@@ -81,7 +87,9 @@ impl App {
 
         let app_event = match &mut self.screen {
             Screen::Setup(form) => form.handle_key(key_event),
+            Screen::Scan { .. } => None,
         };
+
         if let Some(event) = app_event {
             self.events.send(event);
         }
@@ -99,6 +107,7 @@ impl App {
     pub fn submit(&mut self) {
         match &mut self.screen {
             Screen::Setup(form) => form.submit(),
+            Screen::Scan { .. } => {}
         }
     }
 }

@@ -1,0 +1,128 @@
+pub fn is_valid_url(url: &str) -> bool {
+    if url.is_empty() || url.chars().any(char::is_whitespace) {
+        return false;
+    }
+
+    // if there is a protocol in url check if its valid
+    let rest = match url.split_once("://") {
+        Some(("http" | "https", rest)) => rest,
+        Some(_) => return false,
+        None => url,
+    };
+
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() {
+        return false;
+    }
+
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => {
+            if p.parse::<u16>().is_err() {
+                return false;
+            }
+            (h, Some(p))
+        }
+        Some((_, _)) => return false,
+        None => (authority, None),
+    };
+    let _ = port;
+
+    if host.is_empty() {
+        return false;
+    }
+
+    host == "localhost"
+        || host.split('.').all(|label| {
+            !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::core::url::is_valid_url;
+
+    #[test]
+    fn correct_url() {
+        let result = is_valid_url("https://google.com");
+
+        assert!(result);
+    }
+
+    #[test]
+    fn correct_url_with_trailing_dash() {
+        let result = is_valid_url("https://google.com/");
+
+        assert!(result);
+    }
+
+    #[test]
+    fn correct_local_url() {
+        let result = is_valid_url("https://localhost:3000");
+
+        assert!(result);
+    }
+
+    #[test]
+    fn correct_local_url_without_cert() {
+        let result = is_valid_url("http://localhost:3000");
+
+        assert!(result);
+    }
+
+    #[test]
+    fn incorrect_local_url_port() {
+        let result = is_valid_url("http://localhost:300000000");
+
+        assert!(!result);
+    }
+
+    #[test]
+    fn incorrect_url() {
+        let result = is_valid_url("htp:/xd..com");
+
+        assert!(!result);
+    }
+
+    #[test]
+    fn url_without_protocol() {
+        assert!(is_valid_url("google.com"));
+        assert!(is_valid_url("google.com/"));
+        assert!(is_valid_url("google.com/search?q=rust#top"));
+        assert!(is_valid_url("sub.example.com:8080/api"));
+        assert!(is_valid_url("localhost:3000"));
+        assert!(is_valid_url("127.0.0.1:8080"));
+    }
+
+    #[test]
+    fn valid_urls_with_protocol() {
+        assert!(is_valid_url("http://example.com"));
+        assert!(is_valid_url(
+            "https://sub.example-site.org:8443/v1/test?a=1#b"
+        ));
+        assert!(is_valid_url("https://example.com:65535"));
+    }
+
+    #[test]
+    fn invalid_protocols() {
+        assert!(!is_valid_url("ftp://google.com"));
+        assert!(!is_valid_url("://google.com"));
+        assert!(!is_valid_url("http:/google.com"));
+        assert!(!is_valid_url("https://"));
+    }
+
+    #[test]
+    fn invalid_inputs_and_hosts() {
+        assert!(!is_valid_url(""));
+        assert!(!is_valid_url("   "));
+        assert!(!is_valid_url("https://google .com"));
+        assert!(!is_valid_url("https://:8080"));
+        assert!(!is_valid_url(":8080"));
+        assert!(!is_valid_url("google..com"));
+        assert!(!is_valid_url(".google.com"));
+        assert!(!is_valid_url("google.com:65536"));
+        assert!(!is_valid_url("google.com:abc"));
+        assert!(!is_valid_url("google.com:"));
+        assert!(!is_valid_url("user@google.com"));
+        assert!(!is_valid_url("bad_host.com"));
+    }
+}
