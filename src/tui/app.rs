@@ -72,7 +72,7 @@ impl TuiApp {
                     _ => {}
                 },
                 Event::App(app_event) => match app_event {
-                    AppEvent::SetupSubmit => self.submit(),
+                    AppEvent::SetupSubmit => self.submit_setup(),
                     AppEvent::StartScan(target_url) => {
                         self.screen = Screen::Scan { target_url };
                     }
@@ -117,10 +117,10 @@ impl TuiApp {
         self.running = false;
     }
 
-    pub fn submit(&mut self) {
+    pub fn submit_setup(&mut self) {
         match &mut self.screen {
             Screen::Setup(form) => form.submit(),
-            Screen::Scan { .. } => {}
+            _ => {}
         }
     }
 }

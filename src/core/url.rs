@@ -15,26 +15,33 @@ pub fn is_valid_url(url: &str) -> bool {
         return false;
     }
 
-    let (host, port) = match authority.rsplit_once(':') {
+    let host = match authority.rsplit_once(':') {
         Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => {
             if p.parse::<u16>().is_err() {
                 return false;
             }
-            (h, Some(p))
+            h
         }
         Some((_, _)) => return false,
-        None => (authority, None),
+        None => authority,
     };
-    let _ = port;
 
     if host.is_empty() {
         return false;
     }
 
-    host == "localhost"
-        || host.split('.').all(|label| {
-            !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        })
+    if host == "localhost" || host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return true;
+    }
+
+    match host.rsplit_once('.') {
+        Some((_, tld)) if !tld.is_empty() && tld.chars().any(|c| c.is_ascii_alphabetic()) => {}
+        _ => return false,
+    }
+
+    host.split('.').all(|label| {
+        !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
 }
 
 #[cfg(test)]
@@ -90,12 +97,16 @@ mod tests {
         assert!(is_valid_url("google.com/search?q=rust#top"));
         assert!(is_valid_url("sub.example.com:8080/api"));
         assert!(is_valid_url("localhost:3000"));
+        assert!(is_valid_url("localhost"));
+        assert!(is_valid_url("127.0.0.1"));
         assert!(is_valid_url("127.0.0.1:8080"));
+        assert!(is_valid_url("example.xn--p1ai"));
     }
 
     #[test]
     fn valid_urls_with_protocol() {
         assert!(is_valid_url("http://example.com"));
+        assert!(is_valid_url("http://localhost"));
         assert!(is_valid_url(
             "https://sub.example-site.org:8443/v1/test?a=1#b"
         ));
@@ -124,5 +135,9 @@ mod tests {
         assert!(!is_valid_url("google.com:"));
         assert!(!is_valid_url("user@google.com"));
         assert!(!is_valid_url("bad_host.com"));
+        assert!(!is_valid_url("google"));
+        assert!(!is_valid_url("google:8080"));
+        assert!(!is_valid_url("example.123"));
+        assert!(!is_valid_url("example.123:8080"));
     }
 }
