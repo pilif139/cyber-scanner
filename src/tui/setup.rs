@@ -238,7 +238,9 @@ impl Widget for SetupWidget<'_> {
             };
 
             let text = vec![
-                Line::from("Are you sure you want to scan this website for security vulnerabilities?"),
+                Line::from(
+                    "Are you sure you want to scan this website for security vulnerabilities?",
+                ),
                 Line::from(""),
                 Line::from(vec![
                     Span::styled(" [ Yes ] ", yes_style),

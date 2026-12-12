@@ -5,11 +5,11 @@ use ratatui::{
 };
 
 use crate::tui::{
-    app::{App, Screen},
+    app::{Screen, TuiApp},
     setup::SetupWidget,
 };
 
-impl Widget for &App {
+impl Widget for &TuiApp {
     /// Renders the active screen widget.
     fn render(self, area: Rect, buf: &mut Buffer) {
         match &self.screen {

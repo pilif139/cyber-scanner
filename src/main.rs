@@ -1,14 +1,14 @@
-use crate::tui::app::App;
-
-pub mod core;
-pub mod scanner;
-pub mod tui;
+use clap::Parser;
+use cyber_scanner::{core::config::Args, tui::app::TuiApp};
 
 #[tokio::main]
 async fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
+
+    let args = Args::parse();
+
     let terminal = ratatui::init();
-    let result = App::new().run(terminal).await;
+    let result = TuiApp::new(args).run(terminal).await;
     ratatui::restore();
     result
 }

@@ -1,3 +1,4 @@
+use crate::core::config::{Args, Config};
 use crate::tui::event::{AppEvent, Event, EventHandler};
 use crate::tui::setup::SetupForm;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -18,16 +19,16 @@ impl Default for Screen {
 
 /// Application.
 #[derive(Debug)]
-pub struct App {
+pub struct TuiApp {
     /// Is the application running?
-    pub running: bool,
+    running: bool,
     /// Current screen and its state.
     pub screen: Screen,
     /// Event handler.
-    pub events: EventHandler,
+    events: EventHandler,
 }
 
-impl Default for App {
+impl Default for TuiApp {
     fn default() -> Self {
         Self {
             running: true,
@@ -37,15 +38,27 @@ impl Default for App {
     }
 }
 
-impl App {
-    /// Constructs a new instance of [`App`].
-    pub fn new() -> Self {
-        Self::default()
+impl TuiApp {
+    /// Constructs a new instance of [`TuiApp`].
+    pub fn new(args: Args) -> Self {
+        // TODO: for now we dont store config anywhere in TuiApp but as i would add more screens dependent on config we would need to change it
+        let screen = match Config::try_from(args) {
+            Ok(config) => Screen::Scan {
+                target_url: config.url,
+            },
+            Err(_) => Screen::Setup(SetupForm::default()),
+        };
+
+        Self {
+            screen,
+            ..Self::default()
+        }
     }
 
     /// Run the application's main loop.
     pub async fn run(mut self, mut terminal: DefaultTerminal) -> color_eyre::Result<()> {
         while self.running {
+            // actual widget is set inside @[src/ui.rs]
             terminal.draw(|frame| frame.render_widget(&self, frame.area()))?;
 
             match self.events.next().await? {
