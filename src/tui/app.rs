@@ -8,7 +8,7 @@ use ratatui::DefaultTerminal;
 #[derive(Debug)]
 pub enum Screen {
     Setup(SetupForm),
-    Scan { target_url: String },
+    Scan { config: Config },
 }
 
 impl Default for Screen {
@@ -42,10 +42,9 @@ impl TuiApp {
     /// Constructs a new instance of [`TuiApp`].
     pub fn new(args: Args) -> Self {
         // TODO: for now we dont store config anywhere in TuiApp but as i would add more screens dependent on config we would need to change it
+        // TODO: if error happens we can match specific errors and show specific error messages and also put the wrong config values into the setup form so user can correct it
         let screen = match Config::try_from(args) {
-            Ok(config) => Screen::Scan {
-                target_url: config.url,
-            },
+            Ok(config) => Screen::Scan { config },
             Err(_) => Screen::Setup(SetupForm::default()),
         };
 
@@ -73,8 +72,8 @@ impl TuiApp {
                 },
                 Event::App(app_event) => match app_event {
                     AppEvent::SetupSubmit => self.submit_setup(),
-                    AppEvent::StartScan(target_url) => {
-                        self.screen = Screen::Scan { target_url };
+                    AppEvent::StartScan(config) => {
+                        self.screen = Screen::Scan { config };
                     }
                     AppEvent::Quit => self.quit(),
                 },

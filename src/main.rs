@@ -1,5 +1,5 @@
 use clap::Parser;
-use cyber_scanner::{core::config::Args, tui::app::TuiApp};
+use cyber_scanner::{Args, TuiApp};
 
 #[tokio::main]
 async fn main() -> color_eyre::Result<()> {

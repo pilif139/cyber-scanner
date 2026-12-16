@@ -1,16 +1,6 @@
-pub mod core {
-    pub mod config;
-    pub mod url;
-}
+mod core;
+mod scanner;
+mod tui;
 
-pub mod scanner {
-    pub mod crawler;
-    pub mod xss;
-}
-
-pub mod tui {
-    pub mod app;
-    pub mod event;
-    pub mod setup;
-    pub mod ui;
-}
+pub use core::config::Args;
+pub use tui::app::TuiApp;

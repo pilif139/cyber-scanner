@@ -14,8 +14,8 @@ impl Widget for &TuiApp {
     fn render(self, area: Rect, buf: &mut Buffer) {
         match &self.screen {
             Screen::Setup(form) => SetupWidget { form }.render(area, buf),
-            Screen::Scan { target_url } => {
-                Paragraph::new(format!("Scanning {target_url}...\n\nEsc: quit"))
+            Screen::Scan { config } => {
+                Paragraph::new(format!("Scanning {}...\n\nEsc: quit", config.url))
                     .block(Block::bordered().title(" Scan "))
                     .render(area, buf);
             }

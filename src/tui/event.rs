@@ -4,6 +4,8 @@ use futures::{FutureExt, StreamExt};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+use crate::core::config::Config;
+
 /// The frequency at which tick events are emitted.
 const TICK_FPS: f64 = 30.0;
 
@@ -34,7 +36,7 @@ pub enum AppEvent {
     /// Submit the setup form.
     SetupSubmit,
     /// Start scanning the confirmed target URL.
-    StartScan(String),
+    StartScan(Config),
     /// Quit the application.
     Quit,
 }

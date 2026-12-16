@@ -9,13 +9,14 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Paragraph, Widget},
 };
 
-use crate::core::url::is_valid_url;
+use crate::core::{config::Config, url::is_valid_url};
 use crate::tui::event::AppEvent;
 
 /// Focusable elements on the setup screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SetupField {
     TargetUrl,
+    MaxConcurency,
     Submit,
 }
 
@@ -25,19 +26,22 @@ impl SetupField {
     pub fn label(self) -> &'static str {
         match self {
             Self::TargetUrl => "Target URL",
+            Self::MaxConcurency => "Max concurency",
             Self::Submit => "[ ENGAGE SCAN ]",
         }
     }
 
     pub fn next(self) -> Self {
         match self {
-            Self::TargetUrl | Self::Submit => Self::Submit,
+            Self::TargetUrl => Self::MaxConcurency,
+            Self::MaxConcurency | Self::Submit => Self::Submit,
         }
     }
 
     pub fn prev(self) -> Self {
         match self {
-            Self::TargetUrl | Self::Submit => Self::TargetUrl,
+            Self::TargetUrl | Self::MaxConcurency => Self::TargetUrl,
+            Self::Submit => Self::MaxConcurency,
         }
     }
 }
@@ -74,6 +78,15 @@ impl SetupForm {
             .to_string()
     }
 
+    fn max_concurency(&self) -> String {
+        self.values
+            .get(&SetupField::MaxConcurency)
+            .map(String::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<AppEvent> {
         if self.confirming {
             match key.code {
@@ -82,7 +95,10 @@ impl SetupForm {
                 }
                 KeyCode::Char('y' | 'Y') => {
                     self.confirming = false;
-                    return Some(AppEvent::StartScan(self.target_url()));
+                    return Some(AppEvent::StartScan(Config::new(
+                        self.target_url(),
+                        self.max_concurency().parse().ok(),
+                    )));
                 }
                 KeyCode::Char('n' | 'N') => {
                     self.confirming = false;
@@ -90,7 +106,10 @@ impl SetupForm {
                 KeyCode::Enter => {
                     self.confirming = false;
                     if self.confirm_yes {
-                        return Some(AppEvent::StartScan(self.target_url()));
+                        return Some(AppEvent::StartScan(Config::new(
+                            self.target_url(),
+                            self.max_concurency().parse().ok(),
+                        )));
                     }
                 }
                 _ => {}

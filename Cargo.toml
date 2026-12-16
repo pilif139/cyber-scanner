@@ -13,6 +13,8 @@ ratatui = "0.30.2"
 tokio = { version = "1.52.3", features = ["full"] }
 color-eyre = "0.6.5"
 clap = { version = "4.6.10", features = ["derive"]}
+reqwest = "0.13.5"
+scraper = "0.29.0"
 
 [profile.release]
 codegen-units = 1
