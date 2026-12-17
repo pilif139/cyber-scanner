@@ -4,13 +4,12 @@ use std::{
 };
 
 use scraper::{Html, Selector};
-use tokio::{task::JoinSet, time::Instant, time::sleep_until};
+use tokio::task::JoinSet;
 
-use crate::core::config::Config;
+use crate::core::{config::Config, rate_limiter::RateLimiterBuilder};
 
 pub enum CrawlOutcome {
-    RateLimited(String),
-    Timeout(usize),
+    RateLimited(String, Option<usize>),
     Ok(Vec<String>),
 }
 
@@ -28,37 +27,42 @@ impl Crawler {
         visited.insert(self.config.url.clone());
         queue.push_back(self.config.url.clone());
 
-        let mut rps = 5.0;
-        let min_rps: f64 = 0.5;
-        let max_rps: f64 = 50.0;
-        let mut next_spawn = Instant::now();
+        let mut rate_limiter = RateLimiterBuilder::new()
+            .rps(5.0)
+            .min_rps(0.5)
+            .max_rps(50.0)
+            .build()
+            .unwrap();
 
         while !queue.is_empty() || !join_set.is_empty() {
             let can_spawn = !queue.is_empty() && join_set.len() < self.config.max_concurency;
-            if can_spawn && Instant::now() > next_spawn {
+            if can_spawn && rate_limiter.can_spawn() {
                 let url = queue.pop_front().unwrap();
-                next_spawn = Instant::now() + Duration::from_secs_f64(1.0 / rps);
+                rate_limiter.advance();
 
                 let client_clone = client.clone();
                 join_set.spawn(async move {
                     let resp = client_clone.get(&url).send().await?;
-
-                    let status_code_429 = resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS;
-                    if status_code_429 {
-                        return Ok::<_, color_eyre::Report>(CrawlOutcome::RateLimited(url));
-                    }
 
                     let retry_after = resp
                         .headers()
                         .get("retry-after")
                         .and_then(|v| v.to_str().ok())
                         .map(|v| v.parse::<usize>().ok());
-                    let retry_after = retry_after.unwrap_or(Some(0));
+                    let retry_after = retry_after.unwrap_or(None);
 
                     if let Some(retry_after) = retry_after
                         && retry_after > 0
                     {
-                        return Ok::<_, color_eyre::Report>(CrawlOutcome::Timeout(retry_after));
+                        return Ok::<_, color_eyre::Report>(CrawlOutcome::RateLimited(
+                            url,
+                            Some(retry_after),
+                        ));
+                    }
+
+                    let status_code_429 = resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS;
+                    if status_code_429 {
+                        return Ok::<_, color_eyre::Report>(CrawlOutcome::RateLimited(url, None));
                     }
 
                     let body = resp.text().await?;
@@ -68,20 +72,26 @@ impl Crawler {
             }
 
             tokio::select! {
-                _ = sleep_until(next_spawn), if can_spawn => {}
+                _ = rate_limiter.wait(), if can_spawn => {}
                 Some(res) = join_set.join_next(), if !join_set.is_empty() => {
                     if let Ok(Ok(outcome)) = res {
                         match outcome {
                             CrawlOutcome::Ok(links) => {
-                                rps = (rps + 0.25).min(max_rps);
+                                rate_limiter.increase();
                                 for link in links{
                                     if visited.insert(link.clone()){
                                         queue.push_back(link);
                                     }
                                 }
                             }
-                            CrawlOutcome::RateLimited(_) => todo!(),
-                            CrawlOutcome::Timeout(_) => todo!(),
+                            CrawlOutcome::RateLimited(url, retry_after) => {
+                                if let Some(retry_after) = retry_after{
+                                     rate_limiter.advance_by(Duration::from_secs(retry_after as u64));
+                                }
+                                rate_limiter.decrease();
+                                queue.push_back(url);
+                            },
+
                         }
                     }
                 }
