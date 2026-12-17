@@ -14,7 +14,7 @@ impl RateLimiterBuilder {
                 rps: 1.0,
                 min_rps: 0.1,
                 max_rps: 10.0,
-                next_spawn: Instant::now(),
+                next_allowed_at: Instant::now(),
             },
         }
     }
@@ -46,10 +46,10 @@ impl RateLimiterBuilder {
         }
     }
 
-    pub fn next_spawn(self, value: Instant) -> Self {
+    pub fn next_allowed_at(self, value: Instant) -> Self {
         Self {
             rate_limiter: RateLimiter {
-                next_spawn: value,
+                next_allowed_at: value,
                 ..self.rate_limiter
             },
         }
@@ -63,9 +63,7 @@ impl RateLimiterBuilder {
             return Err(eyre!("rps, min_rps, and max_rps must be greater than 0"));
         }
 
-        if self.rate_limiter.next_spawn < Instant::now() {
-            return Err(eyre!("next_spawn must be in the future or now"));
-        }
+        // we dont validate next_allowed_at, if its in the past rate limiter would just allow it to happen
 
         Ok(self.rate_limiter)
     }
@@ -75,31 +73,31 @@ pub struct RateLimiter {
     rps: f64,
     min_rps: f64,
     max_rps: f64,
-    next_spawn: Instant,
+    next_allowed_at: Instant,
 }
 
 impl RateLimiter {
-    pub fn advance(&mut self) {
-        self.next_spawn = Instant::now() + Duration::from_secs_f64(1.0 / self.rps);
+    pub fn record_request(&mut self) {
+        self.next_allowed_at = Instant::now() + Duration::from_secs_f64(1.0 / self.rps);
     }
 
-    pub fn advance_by(&mut self, duration: Duration) {
-        self.next_spawn += duration;
+    pub fn defer_next_allowed_by(&mut self, duration: Duration) {
+        self.next_allowed_at = Instant::now() + duration;
     }
 
-    pub fn can_spawn(&self) -> bool {
-        self.next_spawn <= Instant::now()
+    pub fn is_ready(&self) -> bool {
+        self.next_allowed_at <= Instant::now()
     }
 
-    pub fn decrease(&mut self) {
+    pub fn record_throttling(&mut self) {
         self.rps = (self.rps * 0.9).max(self.min_rps); // 10% multiplicative decrease
     }
 
-    pub fn increase(&mut self) {
+    pub fn record_success(&mut self) {
         self.rps = (self.rps + 0.25).min(self.max_rps);
     }
 
     pub fn wait(&self) -> Sleep {
-        sleep_until(self.next_spawn)
+        sleep_until(self.next_allowed_at)
     }
 }

@@ -36,9 +36,9 @@ impl Crawler {
 
         while !queue.is_empty() || !join_set.is_empty() {
             let can_spawn = !queue.is_empty() && join_set.len() < self.config.max_concurency;
-            if can_spawn && rate_limiter.can_spawn() {
+            if can_spawn && rate_limiter.is_ready() {
                 let url = queue.pop_front().unwrap();
-                rate_limiter.advance();
+                rate_limiter.record_request();
 
                 let client_clone = client.clone();
                 join_set.spawn(async move {
@@ -77,7 +77,7 @@ impl Crawler {
                     if let Ok(Ok(outcome)) = res {
                         match outcome {
                             CrawlOutcome::Ok(links) => {
-                                rate_limiter.increase();
+                                rate_limiter.record_success();
                                 for link in links{
                                     if visited.insert(link.clone()){
                                         queue.push_back(link);
@@ -86,9 +86,9 @@ impl Crawler {
                             }
                             CrawlOutcome::RateLimited(url, retry_after) => {
                                 if let Some(retry_after) = retry_after{
-                                     rate_limiter.advance_by(Duration::from_secs(retry_after as u64));
+                                     rate_limiter.defer_next_allowed_by(Duration::from_secs(retry_after as u64));
                                 }
-                                rate_limiter.decrease();
+                                rate_limiter.record_throttling();
                                 queue.push_back(url);
                             },
 
