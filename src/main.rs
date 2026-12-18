@@ -1,9 +1,13 @@
 use clap::Parser;
-use cyber_scanner::{Args, TuiApp};
+use cyber_scanner::{
+    core::{config::Args, logger},
+    tui::app::TuiApp,
+};
 
 #[tokio::main]
 async fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
+    logger::init()?;
 
     let args = Args::parse();
 
