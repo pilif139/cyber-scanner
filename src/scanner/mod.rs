@@ -1,2 +1,2 @@
-mod crawler;
+pub mod crawler;
 mod engine;

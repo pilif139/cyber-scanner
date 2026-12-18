@@ -1,5 +1,5 @@
-mod core;
-mod scanner;
+pub mod core;
+pub mod scanner;
 mod tui;
 
 pub use core::config::Args;

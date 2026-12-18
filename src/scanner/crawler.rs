@@ -13,12 +13,17 @@ pub enum CrawlOutcome {
     Ok(Vec<String>),
 }
 
-struct Crawler {
+#[derive(Debug)]
+pub struct Crawler {
     config: Config,
 }
 
 impl Crawler {
-    async fn crawl(&self) -> color_eyre::Result<()> {
+    pub fn new(config: Config) -> Self {
+        Self { config }
+    }
+
+    pub async fn crawl(&self) -> color_eyre::Result<()> {
         let client = reqwest::Client::new();
         let mut visited = HashSet::new();
         let mut queue = VecDeque::new();
