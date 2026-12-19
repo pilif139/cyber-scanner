@@ -1,5 +1,7 @@
 use crate::core::config::{Args, Config};
+use crate::scanner::crawler::CrawlEvent;
 use crate::tui::event::{AppEvent, Event, EventHandler};
+use crate::tui::scan::ScanWidget;
 use crate::tui::setup::SetupForm;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::DefaultTerminal;
@@ -8,7 +10,7 @@ use ratatui::DefaultTerminal;
 #[derive(Debug)]
 pub enum Screen {
     Setup(SetupForm),
-    Scan { config: Config },
+    Scan(ScanWidget),
 }
 
 impl Default for Screen {
@@ -43,15 +45,14 @@ impl TuiApp {
     pub fn new(args: Args) -> Self {
         // TODO: for now we dont store config anywhere in TuiApp but as i would add more screens dependent on config we would need to change it
         // TODO: if error happens we can match specific errors and show specific error messages and also put the wrong config values into the setup form so user can correct it
+        let default = Self::default();
+
         let screen = match Config::try_from(args) {
-            Ok(config) => Screen::Scan { config },
+            Ok(config) => Screen::Scan(ScanWidget::new(config, default.events.sender())),
             Err(_) => Screen::Setup(SetupForm::default()),
         };
 
-        Self {
-            screen,
-            ..Self::default()
-        }
+        Self { screen, ..default }
     }
 
     /// Run the application's main loop.
@@ -73,8 +74,10 @@ impl TuiApp {
                 Event::App(app_event) => match app_event {
                     AppEvent::SetupSubmit => self.submit_setup(),
                     AppEvent::StartScan(config) => {
-                        self.screen = Screen::Scan { config };
+                        self.screen = Screen::Scan(ScanWidget::new(config, self.events.sender()));
                     }
+                    AppEvent::ScanEvent(event) => self.handle_scan(event),
+                    AppEvent::ScanFinished => self.finish_scan(),
                     AppEvent::Quit => self.quit(),
                 },
             }
@@ -99,7 +102,8 @@ impl TuiApp {
 
         let app_event = match &mut self.screen {
             Screen::Setup(form) => form.handle_key(key_event),
-            Screen::Scan { .. } => None,
+            // Screen::Scan(scan_widget) => {}
+            _ => None,
         };
 
         if let Some(event) = app_event {
@@ -120,6 +124,19 @@ impl TuiApp {
         match &mut self.screen {
             Screen::Setup(form) => form.submit(),
             _ => {}
+        }
+    }
+
+    fn handle_scan(&mut self, event: CrawlEvent) {
+        match &mut self.screen {
+            Screen::Scan(scan_widget) => scan_widget.handle_events(event),
+            _ => {}
+        }
+    }
+
+    fn finish_scan(&mut self) {
+        if let Screen::Scan(scan_widget) = &mut self.screen {
+            scan_widget.mark_finished();
         }
     }
 }

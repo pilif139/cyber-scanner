@@ -1,4 +1,7 @@
-pub(crate) mod app;
+pub mod app;
 mod event;
-mod setup;
 mod ui;
+
+// components
+mod scan;
+mod setup;

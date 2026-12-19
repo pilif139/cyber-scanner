@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{Event, KeyCode, KeyEvent};
 use ratatui::{
     buffer::Buffer,
     layout::{Alignment, Constraint, Layout, Rect},
@@ -8,6 +8,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType, Clear, Paragraph, Widget},
 };
+use tui_input::{Input, backend::crossterm::EventHandler};
 
 use crate::core::{config::Config, url::is_valid_url};
 use crate::tui::event::AppEvent;
@@ -21,7 +22,7 @@ pub enum SetupField {
 }
 
 impl SetupField {
-    pub const INPUTS: [Self; 1] = [Self::TargetUrl];
+    pub const INPUTS: [Self; 2] = [Self::TargetUrl, Self::MaxConcurency];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -50,7 +51,7 @@ impl SetupField {
 #[derive(Debug)]
 pub struct SetupForm {
     pub focus: SetupField,
-    pub values: BTreeMap<SetupField, String>,
+    pub inputs: BTreeMap<SetupField, Input>,
     pub status: Option<String>,
     pub confirming: bool,
     pub confirm_yes: bool,
@@ -60,7 +61,7 @@ impl Default for SetupForm {
     fn default() -> Self {
         Self {
             focus: SetupField::TargetUrl,
-            values: BTreeMap::new(),
+            inputs: BTreeMap::new(),
             status: None,
             confirming: false,
             confirm_yes: true,
@@ -69,22 +70,21 @@ impl Default for SetupForm {
 }
 
 impl SetupForm {
-    fn target_url(&self) -> String {
-        self.values
-            .get(&SetupField::TargetUrl)
-            .map(String::as_str)
+    fn field_value(&self, field: SetupField) -> String {
+        self.inputs
+            .get(&field)
+            .map(Input::value)
             .unwrap_or("")
             .trim()
             .to_string()
     }
 
+    fn target_url(&self) -> String {
+        self.field_value(SetupField::TargetUrl)
+    }
+
     fn max_concurency(&self) -> String {
-        self.values
-            .get(&SetupField::MaxConcurency)
-            .map(String::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string()
+        self.field_value(SetupField::MaxConcurency)
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<AppEvent> {
@@ -124,13 +124,11 @@ impl SetupForm {
                 return Some(AppEvent::SetupSubmit);
             }
             KeyCode::Enter => self.focus = self.focus.next(),
-            KeyCode::Backspace if self.focus != SetupField::Submit => {
-                if let Some(val) = self.values.get_mut(&self.focus) {
-                    val.pop();
-                }
-            }
-            KeyCode::Char(c) if self.focus != SetupField::Submit => {
-                self.values.entry(self.focus).or_default().push(c);
+            _ if self.focus != SetupField::Submit => {
+                self.inputs
+                    .entry(self.focus)
+                    .or_default()
+                    .handle_event(&Event::Key(key));
             }
             _ => {}
         }
@@ -150,11 +148,7 @@ impl SetupForm {
     }
 }
 
-pub struct SetupWidget<'a> {
-    pub form: &'a SetupForm,
-}
-
-impl Widget for SetupWidget<'_> {
+impl Widget for &SetupForm {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let outer = Block::new()
             .title("--==_*✦*Setup✦_*^==--")
@@ -162,43 +156,35 @@ impl Widget for SetupWidget<'_> {
         let inner = outer.inner(area);
         outer.render(area, buf);
 
-        let rows = Layout::vertical([
-            Constraint::Length(3),
+        let mut constraints = vec![Constraint::Length(3); SetupField::INPUTS.len()];
+        constraints.extend([
             Constraint::Length(3),
             Constraint::Length(2),
             Constraint::Min(1),
-        ])
-        .split(inner);
+        ]);
+        let rows = Layout::vertical(constraints).split(inner);
+        let (input_rows, rest) = rows.split_at(SetupField::INPUTS.len());
+        let [submit_row, status_row, footer_row] = *rest else {
+            unreachable!("layout has 3 trailing rows");
+        };
 
-        for (row, field) in rows.iter().zip(SetupField::INPUTS) {
-            let focused = self.form.focus == field;
-            let raw = self
-                .form
-                .values
-                .get(&field)
-                .map(String::as_str)
-                .unwrap_or("");
-            let text = if focused {
-                format!("{raw}_")
-            } else {
-                raw.to_string()
-            };
-            Paragraph::new(text)
-                .block(
-                    Block::bordered()
-                        .title(field.label())
-                        .border_style(focus_style(focused)),
-                )
-                .render(*row, buf);
+        for (row, field) in input_rows.iter().copied().zip(SetupField::INPUTS) {
+            render_input_box(
+                row,
+                buf,
+                field.label(),
+                self.inputs.get(&field),
+                self.focus == field,
+            );
         }
 
-        let submit_focused = self.form.focus == SetupField::Submit;
+        let submit_focused = self.focus == SetupField::Submit;
         let submit_area = Layout::horizontal([
             Constraint::Max(32),
             Constraint::Fill(1),
             Constraint::Fill(1),
         ])
-        .split(rows[1])[0];
+        .split(submit_row)[0];
 
         let (submit_label, submit_border_type, submit_border_style) = if submit_focused {
             (
@@ -226,53 +212,74 @@ impl Widget for SetupWidget<'_> {
             .block(submit_block)
             .render(submit_area, buf);
 
-        let status = self.form.status.as_deref().unwrap_or("");
+        let status = self.status.as_deref().unwrap_or("");
         Paragraph::new(status)
             .style(Style::default().fg(Color::Red))
-            .render(rows[2], buf);
+            .render(status_row, buf);
 
         Paragraph::new("Up/Down: move | Enter: submit | Esc: quit")
             .style(Style::default().fg(Color::DarkGray))
-            .render(rows[rows.len() - 1], buf);
+            .render(footer_row, buf);
 
-        if self.form.confirming {
-            let popup_area = centered_rect(55, 25, area);
-            Clear.render(popup_area, buf);
-
-            let yes_style = if self.form.confirm_yes {
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Green)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(Color::Green)
-            };
-            let no_style = if !self.form.confirm_yes {
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Red)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(Color::Red)
-            };
-
-            let text = vec![
-                Line::from(
-                    "Are you sure you want to scan this website for security vulnerabilities?",
-                ),
-                Line::from(""),
-                Line::from(vec![
-                    Span::styled(" [ Yes ] ", yes_style),
-                    Span::raw("   "),
-                    Span::styled(" [ No ] ", no_style),
-                ]),
-            ];
-
-            Paragraph::new(text)
-                .block(Block::bordered().title(" Confirm "))
-                .alignment(Alignment::Center)
-                .render(popup_area, buf);
+        if self.confirming {
+            render_confirm_popup(area, buf, self.confirm_yes);
         }
+    }
+}
+
+fn render_input_box(
+    area: Rect,
+    buf: &mut Buffer,
+    label: &str,
+    input: Option<&Input>,
+    focused: bool,
+) {
+    let width = area.width.saturating_sub(2) as usize;
+    let scroll = input.map(|i| i.visual_scroll(width)).unwrap_or(0);
+    let value = input.map(Input::value).unwrap_or("");
+    let text = if focused {
+        format!("{value}_")
+    } else {
+        value.to_string()
+    };
+    Paragraph::new(text)
+        .scroll((0, scroll as u16))
+        .block(
+            Block::bordered()
+                .title(label)
+                .border_style(focus_style(focused)),
+        )
+        .render(area, buf);
+}
+
+fn render_confirm_popup(area: Rect, buf: &mut Buffer, confirm_yes: bool) {
+    let popup_area = centered_rect(55, 25, area);
+    Clear.render(popup_area, buf);
+
+    let text = vec![
+        Line::from("Are you sure you want to scan this website for security vulnerabilities?"),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(" [ Yes ] ", button_style(confirm_yes, Color::Green)),
+            Span::raw("   "),
+            Span::styled(" [ No ] ", button_style(!confirm_yes, Color::Red)),
+        ]),
+    ];
+
+    Paragraph::new(text)
+        .block(Block::bordered().title(" Confirm "))
+        .alignment(Alignment::Center)
+        .render(popup_area, buf);
+}
+
+fn button_style(selected: bool, color: Color) -> Style {
+    if selected {
+        Style::default()
+            .fg(Color::Black)
+            .bg(color)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(color)
     }
 }
 

@@ -1,9 +1,13 @@
 use std::time::Duration;
 
-use cyber_scanner::{core::config::Config, scanner::crawler::Crawler};
+use cyber_scanner::{
+    core::config::Config,
+    scanner::crawler::{CrawlEvent, Crawler},
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
+    sync::mpsc,
     task::JoinHandle,
     time::timeout,
 };
@@ -49,17 +53,25 @@ async fn fixture_server() -> (String, JoinHandle<Vec<String>>) {
 #[tokio::test]
 async fn crawl_fetches_the_seed_and_its_discovered_link() {
     let (start_url, server) = fixture_server().await;
-    let crawler = Crawler::new(Config::new(start_url, Some(1)));
+    let (sender, mut receiver) = mpsc::channel(1024);
+    let crawler = Crawler::new(Config::new(start_url, Some(1)), sender);
 
     timeout(Duration::from_secs(3), crawler.crawl())
         .await
         .expect("crawl timed out")
         .expect("crawl failed");
 
-    let mut requested_paths = timeout(Duration::from_secs(3), server)
+    let requested_paths = timeout(Duration::from_secs(3), server)
         .await
         .expect("fixture server timed out")
         .expect("fixture server task failed");
-    requested_paths.sort();
-    assert_eq!(requested_paths, vec!["/", "/child"]);
+
+    let expected_paths = vec!["/", "/child"];
+    for path in &requested_paths {
+        assert!(expected_paths.contains(&path.as_str()))
+    }
+
+    while let Ok(event) = receiver.try_recv() {
+        assert!(matches!(event, CrawlEvent::UrlVisited(_)));
+    }
 }

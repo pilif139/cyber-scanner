@@ -1,24 +1,13 @@
-use ratatui::{
-    buffer::Buffer,
-    layout::Rect,
-    widgets::{Block, Paragraph, Widget},
-};
+use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 
-use crate::tui::{
-    app::{Screen, TuiApp},
-    setup::SetupWidget,
-};
+use crate::tui::app::{Screen, TuiApp};
 
 impl Widget for &TuiApp {
     /// Renders the active screen widget.
     fn render(self, area: Rect, buf: &mut Buffer) {
         match &self.screen {
-            Screen::Setup(form) => SetupWidget { form }.render(area, buf),
-            Screen::Scan { config } => {
-                Paragraph::new(format!("Scanning {}...\n\nEsc: quit", config.url))
-                    .block(Block::bordered().title(" Scan "))
-                    .render(area, buf);
-            }
+            Screen::Setup(form) => form.render(area, buf),
+            Screen::Scan(scan_widget) => scan_widget.render(area, buf),
         }
     }
 }

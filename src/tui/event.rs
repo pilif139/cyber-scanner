@@ -4,7 +4,7 @@ use futures::{FutureExt, StreamExt};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-use crate::core::config::Config;
+use crate::{core::config::Config, scanner::crawler::CrawlEvent};
 
 /// The frequency at which tick events are emitted.
 const TICK_FPS: f64 = 30.0;
@@ -37,17 +37,24 @@ pub enum AppEvent {
     SetupSubmit,
     /// Start scanning the confirmed target URL.
     StartScan(Config),
+    // events from crawler.rs
+    ScanEvent(CrawlEvent),
+    /// Crawler finished and closed its channel.
+    ScanFinished,
     /// Quit the application.
     Quit,
 }
+
+pub type EventSender = mpsc::UnboundedSender<Event>;
+type EventReceiver = mpsc::UnboundedReceiver<Event>;
 
 /// Terminal event handler.
 #[derive(Debug)]
 pub struct EventHandler {
     /// Event sender channel.
-    sender: mpsc::UnboundedSender<Event>,
+    sender: EventSender,
     /// Event receiver channel.
-    receiver: mpsc::UnboundedReceiver<Event>,
+    receiver: EventReceiver,
 }
 
 impl EventHandler {
@@ -57,6 +64,10 @@ impl EventHandler {
         let actor = EventTask::new(sender.clone());
         tokio::spawn(async { actor.run().await });
         Self { sender, receiver }
+    }
+
+    pub fn sender(&self) -> EventSender {
+        self.sender.clone()
     }
 
     /// Receives an event from the sender.

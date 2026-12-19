@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Link collection</title>
+</head>
+<body>
+  <h1>Link collection</h1>
+  <nav>
+    <a href="/">Home</a> |
+    <a href="/more-links.html">More links</a> |
+    <a href="/js-redirect.html">JavaScript redirect</a> |
+    <a href="/redirect">HTTP redirect</a>
+  </nav>
+  <h2>Internal links</h2>
+  <ul>
+    <li><a href="/">Root page</a></li>
+    <li><a href="/index.html">Index file</a></li>
+    <li><a href="/more-links.html">Another link page</a></li>
+    <li><a href="/js-redirect.html">Client-side redirect</a></li>
+    <li><a href="/redirect">Server-side redirect</a></li>
+    <li><a href="/rate-limited">429 response</a></li>
+    <li><a href="/rate-limited-retry">429 response with Retry-After</a></li>
+    <li><a href="/links.html#section-a">Section A</a></li>
+    <li><a href="/links.html#section-b">Section B</a></li>
+    <li><a href="/more-links.html#section-c">Section C</a></li>
+    <li><a href="/missing-page.html">Missing page (404 test)</a></li>
+    <li><a href="/assets/example.css">Missing asset (404 test)</a></li>
+  </ul>
+  <h2 id="section-a">Section A</h2>
+  <p><a href="/more-links.html?source=section-a">Query-string link</a></p>
+  <h2 id="section-b">Section B</h2>
+  <p><a href="/">Return home</a></p>
+</body>
+</html>

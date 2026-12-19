@@ -46,21 +46,19 @@ impl RateLimiterBuilder {
         }
     }
 
-    pub fn next_allowed_at(self, value: Instant) -> Self {
-        Self {
-            rate_limiter: RateLimiter {
-                next_allowed_at: value,
-                ..self.rate_limiter
-            },
-        }
-    }
-
     pub fn build(self) -> Result<RateLimiter> {
         if self.rate_limiter.rps <= 0.0
             || self.rate_limiter.min_rps <= 0.0
             || self.rate_limiter.max_rps <= 0.0
         {
             return Err(eyre!("rps, min_rps, and max_rps must be greater than 0"));
+        }
+
+        if self.rate_limiter.rps > self.rate_limiter.max_rps
+            || self.rate_limiter.min_rps > self.rate_limiter.rps
+            || self.rate_limiter.rps < self.rate_limiter.min_rps
+        {
+            return Err(eyre!("expression min_rps < rps < max_rps is false"));
         }
 
         // we dont validate next_allowed_at, if its in the past rate limiter would just allow it to happen
