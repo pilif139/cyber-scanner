@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub fn utc_timestamp() -> String {
     let secs = SystemTime::now()
@@ -21,4 +21,26 @@ pub fn utc_timestamp() -> String {
     let y = if mo <= 2 { y + 1 } else { y };
 
     format!("{y:04}-{mo:02}-{d:02}T{h:02}-{m:02}-{s:02}Z")
+}
+
+pub fn format_duration(duration: Duration) -> String {
+    let secs = duration.as_secs_f64().ceil() as u64;
+    if secs >= 60 {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{secs}s")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_durations() {
+        assert_eq!(format_duration(Duration::from_millis(100)), "1s");
+        assert_eq!(format_duration(Duration::from_secs(5)), "5s");
+        assert_eq!(format_duration(Duration::from_secs(60)), "1m 00s");
+        assert_eq!(format_duration(Duration::from_secs(125)), "2m 05s");
+    }
 }

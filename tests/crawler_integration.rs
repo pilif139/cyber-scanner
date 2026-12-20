@@ -54,7 +54,7 @@ async fn fixture_server() -> (String, JoinHandle<Vec<String>>) {
 async fn crawl_fetches_the_seed_and_its_discovered_link() {
     let (start_url, server) = fixture_server().await;
     let (sender, mut receiver) = mpsc::channel(1024);
-    let crawler = Crawler::new(Config::new(start_url, Some(1)), sender);
+    let crawler = Crawler::new(Config::new(&start_url, Some(1)).unwrap(), sender);
 
     timeout(Duration::from_secs(3), crawler.crawl())
         .await

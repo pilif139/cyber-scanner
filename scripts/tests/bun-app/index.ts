@@ -1,4 +1,5 @@
 import { resolve, sep } from "node:path";
+import { logger } from "./logger";
 
 const staticRoot = resolve(import.meta.dir, "static");
 const hitCounts = new Map<string, number>();
@@ -8,19 +9,25 @@ Bun.serve({
   port: Number(Bun.env.PORT ?? 3001),
   async fetch(request) {
     const url = new URL(request.url);
+    logger.info(`[${request.method}] [${url.pathname}]`);
 
     if (url.pathname === "/rate-limited" || url.pathname === "/rate-limited-retry") {
       const count = (hitCounts.get(url.pathname) ?? 0) + 1;
       hitCounts.set(url.pathname, count);
       const isLimited = count <= 5;
 
-      return new Response(isLimited ? "Too Many Requests" : "OK", {
+      const res =  new Response(isLimited ? "Too Many Requests" : "OK", {
         status: isLimited ? 429 : 200,
         headers:
           isLimited && url.pathname === "/rate-limited-retry"
             ? { "Retry-After": "5" }
             : undefined,
       });
+
+      logger.debug(
+        `[${res.status}] [${res.statusText}]`,
+        res.headers.entries().map(([k, v]) => `${k}: ${v}`).toArray());
+      return res;
     }
 
     if (url.pathname === "/redirect") {

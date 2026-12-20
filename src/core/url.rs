@@ -1,3 +1,14 @@
+/// Defaults scheme-less URLs to http and returns them if valid.
+pub fn normalize_url(url: &str) -> Option<String> {
+    let url = url.trim();
+    let normalized = if url.contains("://") {
+        url.to_string()
+    } else {
+        format!("http://{url}")
+    };
+    is_valid_url(&normalized).then_some(normalized)
+}
+
 pub fn is_valid_url(url: &str) -> bool {
     if url.is_empty() || url.chars().any(char::is_whitespace) {
         return false;
@@ -46,7 +57,35 @@ pub fn is_valid_url(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::core::url::is_valid_url;
+    use crate::core::url::{is_valid_url, normalize_url};
+
+    #[test]
+    fn normalizes_url_without_protocol() {
+        assert_eq!(
+            normalize_url("localhost:3000").as_deref(),
+            Some("http://localhost:3000")
+        );
+        assert_eq!(
+            normalize_url("  google.com/search?q=rust#top  ").as_deref(),
+            Some("http://google.com/search?q=rust#top")
+        );
+    }
+
+    #[test]
+    fn keeps_existing_protocol_when_normalizing() {
+        assert_eq!(
+            normalize_url("https://google.com").as_deref(),
+            Some("https://google.com")
+        );
+    }
+
+    #[test]
+    fn reject_invalid_url_when_normalizing() {
+        assert!(normalize_url("").is_none());
+        assert!(normalize_url("ftp://google.com").is_none());
+        assert!(normalize_url("http:/google.com").is_none());
+        assert!(normalize_url("user@google.com").is_none());
+    }
 
     #[test]
     fn correct_url() {

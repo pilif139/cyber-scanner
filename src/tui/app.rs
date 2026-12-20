@@ -78,6 +78,7 @@ impl TuiApp {
                     }
                     AppEvent::ScanEvent(event) => self.handle_scan(event),
                     AppEvent::ScanFinished => self.finish_scan(),
+                    AppEvent::BackToSetup => self.screen = Screen::Setup(SetupForm::default()),
                     AppEvent::Quit => self.quit(),
                 },
             }
@@ -88,22 +89,16 @@ impl TuiApp {
 
     /// Handles global keys and delegates screen-specific keys to the active screen.
     pub fn handle_key_events(&mut self, key_event: KeyEvent) -> color_eyre::Result<()> {
-        match key_event.code {
-            KeyCode::Esc => {
-                self.events.send(AppEvent::Quit);
-                return Ok(());
-            }
-            KeyCode::Char('c' | 'C') if key_event.modifiers == KeyModifiers::CONTROL => {
-                self.events.send(AppEvent::Quit);
-                return Ok(());
-            }
-            _ => {}
+        if matches!(key_event.code, KeyCode::Char('c' | 'C'))
+            && key_event.modifiers == KeyModifiers::CONTROL
+        {
+            self.events.send(AppEvent::Quit);
+            return Ok(());
         }
 
         let app_event = match &mut self.screen {
             Screen::Setup(form) => form.handle_key(key_event),
-            // Screen::Scan(scan_widget) => {}
-            _ => None,
+            Screen::Scan(scan_widget) => scan_widget.handle_key_events(key_event),
         };
 
         if let Some(event) = app_event {

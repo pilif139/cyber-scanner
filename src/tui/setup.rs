@@ -5,13 +5,14 @@ use ratatui::{
     buffer::Buffer,
     layout::{Alignment, Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, BorderType, Clear, Paragraph, Widget},
+    widgets::{Block, BorderType, Paragraph, Widget},
 };
 use tui_input::{Input, backend::crossterm::EventHandler};
 
-use crate::core::{config::Config, url::is_valid_url};
+use crate::core::config::Config;
 use crate::tui::event::AppEvent;
+use crate::tui::ui::input::{focus_style, render_input_box};
+use crate::tui::ui::popup::{ConfirmAction, ConfirmPopup};
 
 /// Focusable elements on the setup screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -53,8 +54,7 @@ pub struct SetupForm {
     pub focus: SetupField,
     pub inputs: BTreeMap<SetupField, Input>,
     pub status: Option<String>,
-    pub confirming: bool,
-    pub confirm_yes: bool,
+    pub confirm_popup: Option<ConfirmPopup>,
 }
 
 impl Default for SetupForm {
@@ -63,8 +63,7 @@ impl Default for SetupForm {
             focus: SetupField::TargetUrl,
             inputs: BTreeMap::new(),
             status: None,
-            confirming: false,
-            confirm_yes: true,
+            confirm_popup: None,
         }
     }
 }
@@ -88,36 +87,23 @@ impl SetupForm {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<AppEvent> {
-        if self.confirming {
-            match key.code {
-                KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
-                    self.confirm_yes = !self.confirm_yes;
+        if let Some(popup) = self.confirm_popup.as_mut() {
+            match popup.handle_key(key) {
+                Some(ConfirmAction::Confirm) => {
+                    self.confirm_popup = None;
+                    return Config::new(&self.target_url(), self.max_concurency().parse().ok())
+                        .map(AppEvent::StartScan);
                 }
-                KeyCode::Char('y' | 'Y') => {
-                    self.confirming = false;
-                    return Some(AppEvent::StartScan(Config::new(
-                        self.target_url(),
-                        self.max_concurency().parse().ok(),
-                    )));
+                Some(ConfirmAction::Cancel) => {
+                    self.confirm_popup = None;
                 }
-                KeyCode::Char('n' | 'N') => {
-                    self.confirming = false;
-                }
-                KeyCode::Enter => {
-                    self.confirming = false;
-                    if self.confirm_yes {
-                        return Some(AppEvent::StartScan(Config::new(
-                            self.target_url(),
-                            self.max_concurency().parse().ok(),
-                        )));
-                    }
-                }
-                _ => {}
+                None => {}
             }
             return None;
         }
 
         match key.code {
+            KeyCode::Esc => return Some(AppEvent::Quit),
             KeyCode::Up => self.focus = self.focus.prev(),
             KeyCode::Down => self.focus = self.focus.next(),
             KeyCode::Enter if self.focus == SetupField::Submit => {
@@ -138,12 +124,14 @@ impl SetupForm {
     pub fn submit(&mut self) {
         let url = self.target_url();
 
-        if is_valid_url(&url) {
+        if Config::new(&url, self.max_concurency().parse().ok()).is_some() {
             self.status = None;
-            self.confirming = true;
-            self.confirm_yes = true;
+            self.confirm_popup = Some(ConfirmPopup::new(
+                " Confirm ",
+                "Are you sure you want to scan this website for security vulnerabilities?",
+            ));
         } else {
-            self.status = Some("Invalid URL: expected http(s)://host[:port][/path]".to_string());
+            self.status = Some("Invalid URL: expected [http(s)://]host[:port][/path]".to_string());
         }
     }
 }
@@ -221,90 +209,8 @@ impl Widget for &SetupForm {
             .style(Style::default().fg(Color::DarkGray))
             .render(footer_row, buf);
 
-        if self.confirming {
-            render_confirm_popup(area, buf, self.confirm_yes);
+        if let Some(popup) = &self.confirm_popup {
+            popup.render(area, buf);
         }
-    }
-}
-
-fn render_input_box(
-    area: Rect,
-    buf: &mut Buffer,
-    label: &str,
-    input: Option<&Input>,
-    focused: bool,
-) {
-    let width = area.width.saturating_sub(2) as usize;
-    let scroll = input.map(|i| i.visual_scroll(width)).unwrap_or(0);
-    let value = input.map(Input::value).unwrap_or("");
-    let text = if focused {
-        format!("{value}_")
-    } else {
-        value.to_string()
-    };
-    Paragraph::new(text)
-        .scroll((0, scroll as u16))
-        .block(
-            Block::bordered()
-                .title(label)
-                .border_style(focus_style(focused)),
-        )
-        .render(area, buf);
-}
-
-fn render_confirm_popup(area: Rect, buf: &mut Buffer, confirm_yes: bool) {
-    let popup_area = centered_rect(55, 25, area);
-    Clear.render(popup_area, buf);
-
-    let text = vec![
-        Line::from("Are you sure you want to scan this website for security vulnerabilities?"),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(" [ Yes ] ", button_style(confirm_yes, Color::Green)),
-            Span::raw("   "),
-            Span::styled(" [ No ] ", button_style(!confirm_yes, Color::Red)),
-        ]),
-    ];
-
-    Paragraph::new(text)
-        .block(Block::bordered().title(" Confirm "))
-        .alignment(Alignment::Center)
-        .render(popup_area, buf);
-}
-
-fn button_style(selected: bool, color: Color) -> Style {
-    if selected {
-        Style::default()
-            .fg(Color::Black)
-            .bg(color)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(color)
-    }
-}
-
-fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
-    let vertical = Layout::vertical([
-        Constraint::Percentage((100 - percent_y) / 2),
-        Constraint::Percentage(percent_y),
-        Constraint::Percentage((100 - percent_y) / 2),
-    ])
-    .split(r);
-
-    Layout::horizontal([
-        Constraint::Percentage((100 - percent_x) / 2),
-        Constraint::Percentage(percent_x),
-        Constraint::Percentage((100 - percent_x) / 2),
-    ])
-    .split(vertical[1])[1]
-}
-
-fn focus_style(focused: bool) -> Style {
-    if focused {
-        Style::default()
-            .fg(Color::LightCyan)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(Color::Black)
     }
 }

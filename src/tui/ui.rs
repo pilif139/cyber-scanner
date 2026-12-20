@@ -1,3 +1,6 @@
+pub mod input;
+pub mod popup;
+
 use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 
 use crate::tui::app::{Screen, TuiApp};

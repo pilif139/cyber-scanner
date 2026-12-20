@@ -1,10 +1,14 @@
 use std::time::{Duration, Instant};
 
 use crate::{
-    core::config::Config,
+    core::{config::Config, time::format_duration},
     scanner::crawler::{CrawlEvent, Crawler},
-    tui::event::{AppEvent, Event, EventSender},
+    tui::{
+        event::{AppEvent, Event, EventSender},
+        ui::popup::{ConfirmAction, ConfirmPopup},
+    },
 };
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     buffer::Buffer,
     layout::{Alignment, Constraint, Layout, Rect},
@@ -12,7 +16,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, List, ListItem, Paragraph, Widget},
 };
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, task::AbortHandle};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UrlStatus {
@@ -31,6 +35,16 @@ struct ScanEntry {
 pub struct ScanWidget {
     scanned_links: Vec<ScanEntry>,
     finished: bool,
+    confirm_back: Option<ConfirmPopup>,
+    crawl_abort: Option<AbortHandle>,
+}
+
+impl Drop for ScanWidget {
+    fn drop(&mut self) {
+        if let Some(abort_handle) = self.crawl_abort.take() {
+            abort_handle.abort();
+        }
+    }
 }
 
 impl ScanWidget {
@@ -38,7 +52,7 @@ impl ScanWidget {
         let (crawler_tx, mut crawler_rx) = mpsc::channel(1024);
 
         let crawler = Crawler::new(config, crawler_tx);
-        tokio::spawn(async move {
+        let crawl_handle = tokio::spawn(async move {
             let _ = crawler.crawl().await;
         });
 
@@ -57,6 +71,8 @@ impl ScanWidget {
         Self {
             scanned_links: Vec::with_capacity(10),
             finished: false,
+            confirm_back: None,
+            crawl_abort: Some(crawl_handle.abort_handle()),
         }
     }
 
@@ -77,6 +93,30 @@ impl ScanWidget {
         }
     }
 
+    pub fn handle_key_events(&mut self, key: KeyEvent) -> Option<AppEvent> {
+        if let Some(popup) = self.confirm_back.as_mut() {
+            match popup.handle_key(key) {
+                Some(ConfirmAction::Confirm) => {
+                    self.confirm_back = None;
+                    return Some(AppEvent::BackToSetup);
+                }
+                Some(ConfirmAction::Cancel) => {
+                    self.confirm_back = None;
+                }
+                None => {}
+            }
+            return None;
+        }
+
+        if key.code == KeyCode::Esc {
+            self.confirm_back = Some(ConfirmPopup::new(
+                " Leave scan ",
+                "Go back to setup screen?",
+            ));
+        }
+        None
+    }
+
     /// updates item status if its already in scanned_links or pushes it if its new
     fn upsert_status(&mut self, url: String, status: UrlStatus) {
         if let Some(entry) = self.scanned_links.iter_mut().find(|e| e.url == url) {
@@ -85,8 +125,11 @@ impl ScanWidget {
             self.scanned_links.push(ScanEntry { url, status });
         }
     }
+}
 
-    fn render_at(&self, area: Rect, buf: &mut Buffer, now: Instant) {
+impl Widget for &ScanWidget {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let now = Instant::now();
         let outer = Block::new()
             .title("--==_*✦*Scan✦_*^==--")
             .title_alignment(Alignment::Center);
@@ -128,21 +171,22 @@ impl ScanWidget {
         let footer = if self.finished {
             Line::from(vec![
                 Span::styled("SCAN ENDED", Style::default().fg(Color::Green)),
-                Span::styled(" | Esc: quit", Style::default().fg(Color::DarkGray)),
+                Span::styled(
+                    " | Esc: back to setup | Ctrl+C: quit",
+                    Style::default().fg(Color::DarkGray),
+                ),
             ])
         } else {
             Line::from(Span::styled(
-                "Esc: quit",
+                "Esc: back to setup | Ctrl+C: quit",
                 Style::default().fg(Color::DarkGray),
             ))
         };
         Paragraph::new(footer).render(footer_row, buf);
-    }
-}
 
-impl Widget for &ScanWidget {
-    fn render(self, area: Rect, buf: &mut Buffer) {
-        self.render_at(area, buf, Instant::now());
+        if let Some(popup) = &self.confirm_back {
+            popup.render(area, buf);
+        }
     }
 }
 
@@ -167,15 +211,6 @@ fn status_span(status: &UrlStatus, now: Instant) -> Span<'static> {
     }
 }
 
-fn format_duration(duration: Duration) -> String {
-    let secs = duration.as_secs_f64().ceil() as u64;
-    if secs >= 60 {
-        format!("{}m {:02}s", secs / 60, secs % 60)
-    } else {
-        format!("{secs}s")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +219,8 @@ mod tests {
         ScanWidget {
             scanned_links: Vec::new(),
             finished: false,
+            confirm_back: None,
+            crawl_abort: None,
         }
     }
 
@@ -216,7 +253,7 @@ mod tests {
         let area = Rect::new(0, 0, 60, 8);
         let mut buf = Buffer::empty(area);
 
-        widget.render_at(area, &mut buf, Instant::now());
+        (&widget).render(area, &mut buf);
 
         let text = buffer_text(&buf);
         assert!(text.contains("URLs (0)"));
@@ -230,7 +267,7 @@ mod tests {
 
         let area = Rect::new(0, 0, 60, 8);
         let mut buf = Buffer::empty(area);
-        widget.render_at(area, &mut buf, Instant::now());
+        (&widget).render(area, &mut buf);
 
         let text = buffer_text(&buf);
         assert!(text.contains("https://example.com/ok"));
@@ -248,7 +285,7 @@ mod tests {
 
         let area = Rect::new(0, 0, 60, 8);
         let mut buf = Buffer::empty(area);
-        widget.render_at(area, &mut buf, Instant::now());
+        (&widget).render(area, &mut buf);
 
         let text = buffer_text(&buf);
         assert!(text.contains("https://example.com/slow"));
@@ -267,22 +304,18 @@ mod tests {
             },
         );
 
-        let area = Rect::new(0, 0, 70, 8);
-        let mut buf = Buffer::empty(area);
-        widget.render_at(area, &mut buf, now);
-        assert!(buffer_text(&buf).contains("[RATE LIMITED - retry in 5s]"));
-
-        let mut buf = Buffer::empty(area);
-        widget.render_at(area, &mut buf, now + Duration::from_millis(2100));
-        assert!(buffer_text(&buf).contains("[RATE LIMITED - retry in 3s]"));
-
-        let mut buf = Buffer::empty(area);
-        widget.render_at(area, &mut buf, now + Duration::from_secs(5));
-        assert!(buffer_text(&buf).contains("[RATE LIMITED - retrying...]"));
+        let status = &widget.scanned_links[0].status;
         assert_eq!(
-            find_cell(&buf, "[RATE LIMITED - retrying...]").unwrap().fg,
-            Color::Yellow
+            status_span(status, now).content,
+            "[RATE LIMITED - retry in 5s]"
         );
+        assert_eq!(
+            status_span(status, now + Duration::from_millis(2100)).content,
+            "[RATE LIMITED - retry in 3s]"
+        );
+        let retrying = status_span(status, now + Duration::from_secs(5));
+        assert_eq!(retrying.content, "[RATE LIMITED - retrying...]");
+        assert_eq!(retrying.style.fg, Some(Color::Yellow));
     }
 
     #[test]
@@ -309,18 +342,10 @@ mod tests {
 
         let area = Rect::new(0, 0, 60, 8);
         let mut buf = Buffer::empty(area);
-        widget.render_at(area, &mut buf, Instant::now());
+        (&widget).render(area, &mut buf);
 
         assert!(buffer_text(&buf).contains("[ERROR]"));
         assert_eq!(find_cell(&buf, "[ERROR]").unwrap().fg, Color::Red);
-    }
-
-    #[test]
-    fn formats_durations() {
-        assert_eq!(format_duration(Duration::from_millis(100)), "1s");
-        assert_eq!(format_duration(Duration::from_secs(5)), "5s");
-        assert_eq!(format_duration(Duration::from_secs(60)), "1m 00s");
-        assert_eq!(format_duration(Duration::from_secs(125)), "2m 05s");
     }
 
     #[test]
@@ -333,7 +358,7 @@ mod tests {
         // height 6 => 1 outer title + 2 list borders + 2 visible list rows + 1 footer
         let area = Rect::new(0, 0, 60, 6);
         let mut buf = Buffer::empty(area);
-        widget.render_at(area, &mut buf, Instant::now());
+        (&widget).render(area, &mut buf);
 
         let text = buffer_text(&buf);
         assert!(text.contains("URLs (5)"));
@@ -349,7 +374,7 @@ mod tests {
 
         let area = Rect::new(0, 0, 60, 8);
         let mut buf = Buffer::empty(area);
-        widget.render_at(area, &mut buf, Instant::now());
+        (&widget).render(area, &mut buf);
 
         let text = buffer_text(&buf);
         assert!(text.contains("SCAN ENDED"));

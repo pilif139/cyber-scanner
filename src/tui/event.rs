@@ -41,6 +41,8 @@ pub enum AppEvent {
     ScanEvent(CrawlEvent),
     /// Crawler finished and closed its channel.
     ScanFinished,
+    /// Return from scan screen to setup screen.
+    BackToSetup,
     /// Quit the application.
     Quit,
 }

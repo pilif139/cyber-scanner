@@ -89,6 +89,7 @@ impl RateLimiter {
 
     pub fn record_throttling(&mut self) {
         self.rps = (self.rps * 0.9).max(self.min_rps); // 10% multiplicative decrease
+        tracing::debug!("record_throttling: rps={}", self.rps);
     }
 
     pub fn record_success(&mut self) {

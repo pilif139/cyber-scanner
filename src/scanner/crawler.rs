@@ -136,11 +136,11 @@ impl Crawler {
                         },
                         Ok(Err(err)) => {
                             warn!(?err, "fetch task failed");
-                            panic!("{err:?}");
+                            let _ = self.sender.send(CrawlEvent::Error(err.to_string())).await;
                         }
                         Err(err) => {
                             warn!(?err, "fetch task panicked or was cancelled");
-                            panic!("{err:?}");
+                            let _ = self.sender.send(CrawlEvent::Error(err.to_string())).await;
                         }
                     }
                 }
