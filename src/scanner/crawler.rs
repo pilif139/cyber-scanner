@@ -3,22 +3,43 @@ use std::{
     time::Duration,
 };
 
-use reqwest::Url;
+use color_eyre::Report;
+use reqwest::{Client, StatusCode, Url, header::HeaderMap};
 use scraper::{Html, Selector};
-use tokio::{sync::mpsc, task::JoinSet};
+use tokio::{
+    sync::mpsc,
+    task::JoinSet,
+    time::{Instant, sleep_until},
+};
 use tracing::{debug, warn};
 
-use crate::core::{config::Config, rate_limiter::RateLimiterBuilder};
+use crate::core::{
+    config::Config,
+    rate_limiter::{
+        Admission::{self, WaitUntil},
+        Outcome, RateLimitInfo, RateLimiterBuilder,
+    },
+};
 
-pub enum CrawlOutcome {
-    RateLimited(String, Option<usize>),
-    Ok(String, Vec<String>),
+enum FetchKind {
+    Page { links: Vec<String> },
+    Throttled,
+    Failed { error: reqwest::Error },
+}
+
+struct FetchResult {
+    pub url: String,
+    pub sent_at: Instant,
+    pub status_code: Option<reqwest::StatusCode>,
+    pub rate_limit: RateLimitInfo,
+    pub kind: FetchKind,
 }
 
 #[derive(Debug, Clone)]
 pub enum CrawlEvent {
-    UrlVisited(String),
-    RateLimited(String, Option<usize>),
+    UrlDiscovered(String),
+    UrlVisited(String, reqwest::StatusCode),
+    RateLimited(String, Option<Duration>),
     Error(String),
 }
 
@@ -60,79 +81,87 @@ impl Crawler {
 
         while !queue.is_empty() || !join_set.is_empty() {
             let can_spawn = !queue.is_empty() && join_set.len() < self.config.max_concurency;
-            if can_spawn && rate_limiter.is_ready() {
-                let url = queue.pop_front().unwrap();
-                rate_limiter.record_request();
-                debug!(%url, queue_len = queue.len(), in_flight = join_set.len(), "spawning fetch");
+            let mut wait_until = None;
+            if can_spawn {
+                let now = Instant::now();
 
-                let client_clone = client.clone();
-                join_set.spawn(async move {
-                    let resp = client_clone.get(&url).send().await?;
-                    let status = resp.status();
+                match rate_limiter.acquire(now) {
+                    Admission::Go => {
+                        let url = queue.pop_front().unwrap().to_string();
+                        debug!(%url, queue_len = queue.len(), in_flight = join_set.len(), "spawning fetch");
 
-                    let retry_after = resp
-                        .headers()
-                        .get("retry-after")
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|v| v.parse::<usize>().ok())
-                        .filter(|&n| n > 0);
+                        let client_clone = client.clone();
 
-                    if let Some(retry_after) = retry_after {
-                        debug!(%url, %status, retry_after, "rate limited via retry-after header");
-                        return Ok::<_, color_eyre::Report>(CrawlOutcome::RateLimited(
-                            url,
-                            Some(retry_after),
-                        ));
+                        let sent_at = now;
+                        join_set.spawn(async move {
+                            Self::fetch_page(client_clone, url, sent_at).await
+                        });
+                        continue;
                     }
-
-                    let status_code_429 = status == reqwest::StatusCode::TOO_MANY_REQUESTS;
-                    if status_code_429 {
-                        debug!(%url, %status, "rate limited via 429 status");
-                        return Ok::<_, color_eyre::Report>(CrawlOutcome::RateLimited(url, None));
-                    }
-
-                    let page_url = resp.url().clone();
-                    let body = resp.text().await?;
-                    debug!(%url, %page_url, %status, body_len = body.len(), "fetched page");
-                    Ok::<_, color_eyre::Report>(CrawlOutcome::Ok(
-                        url,
-                        Crawler::extract_links(&body, &page_url),
-                    ))
-                });
-                continue;
+                    WaitUntil(t) => wait_until = Some(t),
+                }
             }
 
             tokio::select! {
-                _ = rate_limiter.wait(), if can_spawn => {}
+                _ = async { sleep_until(wait_until.unwrap()).await }, if wait_until.is_some() => {}
                 Some(res) = join_set.join_next(), if !join_set.is_empty() => {
                     match res {
-                        Ok(Ok(outcome)) => match outcome {
-                            CrawlOutcome::Ok(url, links) => {
-                                rate_limiter.record_success();
-                                let _ = self.sender.send(CrawlEvent::UrlVisited(url)).await;
-                                let mut added = 0;
-                                for link in links {
-                                    if visited.insert(link.clone()) {
-                                        let _ = self.sender.send(CrawlEvent::UrlVisited(link.clone())).await;
-                                        added += 1;
-                                        queue.push_back(link);
-                                    }
+                        Ok(Ok(FetchResult {
+                            url,
+                            sent_at,
+                            status_code,
+                            rate_limit,
+                            kind: FetchKind::Page { links },
+                        })) => {
+                            rate_limiter.on_outcome(
+                                Instant::now(),
+                                sent_at,
+                                Outcome::Success,
+                                rate_limit,
+                            );
+                            let _ = self.sender.try_send(CrawlEvent::UrlVisited(
+                                url,
+                                status_code.unwrap(),
+                            ));
+                            let mut added = 0;
+                            for link in links {
+                                if visited.insert(link.clone()) {
+                                    let _ = self.sender.try_send(CrawlEvent::UrlDiscovered(link.clone()));
+                                    added += 1;
+                                    queue.push_back(link);
                                 }
-                                debug!(added, queue_len = queue.len(), visited_len = visited.len(), "processed extracted links");
                             }
-                            CrawlOutcome::RateLimited(url, retry_after) => {
-                                if let Some(retry_after) = retry_after {
-                                    let _ = self.sender.send(
-                                        CrawlEvent::RateLimited(url.clone(), Some(retry_after))
-                                    ).await;
-                                    rate_limiter.defer_next_allowed_by(Duration::from_secs(retry_after as u64));
-                                } else {
-                                    let _ = self.sender.send(CrawlEvent::RateLimited(url.clone(), None)).await;
-                                }
-                                rate_limiter.record_throttling();
-                                debug!(%url, ?retry_after, "requeued rate-limited url");
-                                queue.push_back(url);
-                            }
+                            debug!(added, queue_len = queue.len(), visited_len = visited.len(), "processed extracted links");
+                        }
+                        Ok(Ok(FetchResult {
+                            url,
+                            sent_at,
+                            rate_limit,
+                            kind: FetchKind::Throttled,
+                            ..
+                        })) => {
+                            let retry_after = rate_limit.retry_after;
+                            let _ = self
+                                .sender
+                                .send(CrawlEvent::RateLimited(url.clone(), retry_after))
+                                .await;
+
+                            rate_limiter.on_outcome(
+                                Instant::now(),
+                                sent_at,
+                                Outcome::Throttled,
+                                rate_limit,
+                            );
+                            debug!(%url, ?retry_after, "requeued rate-limited url");
+                            queue.push_back(url);
+                        }
+                        Ok(Ok(FetchResult {
+                            url,
+                            kind: FetchKind::Failed { error },
+                            ..
+                        })) => {
+                            let _ = self.sender.send(CrawlEvent::Error(error.to_string()));
+                            debug!(?error, %url, "error on request");
                         },
                         Ok(Err(err)) => {
                             warn!(?err, "fetch task failed");
@@ -149,6 +178,54 @@ impl Crawler {
 
         debug!(visited_len = visited.len(), "crawl finished");
         Ok(())
+    }
+
+    async fn fetch_page(
+        client: Client,
+        url: String,
+        sent_at: Instant,
+    ) -> color_eyre::Result<FetchResult> {
+        let resp = match client.get(&url).send().await {
+            Ok(resp) => resp,
+            Err(e) => {
+                return Ok::<_, Report>(FetchResult {
+                    url,
+                    sent_at,
+                    status_code: e.status(),
+                    rate_limit: RateLimitInfo::new(&HeaderMap::new()),
+                    kind: FetchKind::Failed { error: e },
+                });
+            }
+        };
+        let status = resp.status();
+
+        let is_rate_limited =
+            status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::SERVICE_UNAVAILABLE;
+
+        if is_rate_limited {
+            let rate_limit_info = RateLimitInfo::new(resp.headers());
+            return Ok::<_, Report>(FetchResult {
+                url,
+                sent_at,
+                status_code: Some(status),
+                rate_limit: rate_limit_info,
+                kind: FetchKind::Throttled,
+            });
+        }
+
+        let page_url = resp.url().clone();
+        let rate_limit = RateLimitInfo::new(resp.headers());
+        let body = resp.text().await?;
+        debug!(%url, %page_url, %status, body_len = body.len(), "fetched page");
+        Ok::<_, Report>(FetchResult {
+            url,
+            sent_at,
+            status_code: Some(status),
+            rate_limit,
+            kind: FetchKind::Page {
+                links: Crawler::extract_links(&body, &page_url),
+            },
+        })
     }
 
     fn extract_links(document: &str, base_url: &Url) -> Vec<String> {

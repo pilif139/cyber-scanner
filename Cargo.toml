@@ -18,6 +18,7 @@ scraper = "0.29.0"
 tui-input = "0.15.6"
 tracing = "0.1.45"
 tracing-subscriber = "0.3.24"
+httpdate = "1.0.4"
 
 [profile.release]
 codegen-units = 1

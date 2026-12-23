@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::{
     core::{config::Config, time::format_duration},
@@ -16,11 +16,13 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, List, ListItem, Paragraph, Widget},
 };
+use reqwest::StatusCode;
 use tokio::{sync::mpsc, task::AbortHandle};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UrlStatus {
-    Ok,
+    Discovered,
+    Visited(StatusCode),
     RateLimited { retry_until: Option<Instant> },
     Error,
 }
@@ -82,11 +84,14 @@ impl ScanWidget {
 
     pub fn handle_events(&mut self, event: CrawlEvent) {
         match event {
-            CrawlEvent::UrlVisited(link) => self.upsert_status(link, UrlStatus::Ok),
+            CrawlEvent::UrlDiscovered(link) => self.upsert_status(link, UrlStatus::Discovered),
+            CrawlEvent::UrlVisited(link, status) => {
+                self.upsert_status(link, UrlStatus::Visited(status))
+            }
             CrawlEvent::RateLimited(url, retry_after) => {
                 let retry_until = retry_after
-                    .filter(|&secs| secs > 0)
-                    .map(|secs| Instant::now() + Duration::from_secs(secs as u64));
+                    .filter(|s| !s.is_zero())
+                    .map(|secs| Instant::now() + secs);
                 self.upsert_status(url, UrlStatus::RateLimited { retry_until });
             }
             CrawlEvent::Error(url) => self.upsert_status(url, UrlStatus::Error),
@@ -192,7 +197,14 @@ impl Widget for &ScanWidget {
 
 fn status_span(status: &UrlStatus, now: Instant) -> Span<'static> {
     match status {
-        UrlStatus::Ok => Span::styled("[OK]", Style::default().fg(Color::Green)),
+        UrlStatus::Visited(status) => {
+            let status = status.as_u16();
+            Span::styled(
+                format!("[{}]", status),
+                Style::default().fg(get_status_color(status)),
+            )
+        }
+        UrlStatus::Discovered => Span::styled("[DISCOVERED]", Style::default().fg(Color::Blue)),
         UrlStatus::RateLimited { retry_until: None } => {
             Span::styled("[RATE LIMITED]", Style::default().fg(Color::Yellow))
         }
@@ -211,8 +223,20 @@ fn status_span(status: &UrlStatus, now: Instant) -> Span<'static> {
     }
 }
 
+fn get_status_color(status: u16) -> Color {
+    if status < 300 {
+        Color::Green
+    } else if status < 400 {
+        Color::Yellow
+    } else {
+        Color::Red
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn empty_widget() -> ScanWidget {
@@ -263,7 +287,7 @@ mod tests {
     #[test]
     fn renders_ok_status_in_green() {
         let mut widget = empty_widget();
-        widget.handle_events(CrawlEvent::UrlVisited("https://example.com/ok".into()));
+        widget.handle_events(CrawlEvent::UrlDiscovered("https://example.com/ok".into()));
 
         let area = Rect::new(0, 0, 60, 8);
         let mut buf = Buffer::empty(area);
@@ -271,8 +295,8 @@ mod tests {
 
         let text = buffer_text(&buf);
         assert!(text.contains("https://example.com/ok"));
-        assert!(text.contains("[OK]"));
-        assert_eq!(find_cell(&buf, "[OK]").unwrap().fg, Color::Green);
+        assert!(text.contains("[DISCOVERED]"));
+        assert_eq!(find_cell(&buf, "[DISCOVERED]").unwrap().fg, Color::Blue);
     }
 
     #[test]
@@ -322,8 +346,11 @@ mod tests {
     fn updates_existing_url_status_in_place() {
         let mut widget = empty_widget();
         let url = "https://example.com/page".to_string();
-        widget.handle_events(CrawlEvent::UrlVisited(url.clone()));
-        widget.handle_events(CrawlEvent::RateLimited(url.clone(), Some(10)));
+        widget.handle_events(CrawlEvent::UrlDiscovered(url.clone()));
+        widget.handle_events(CrawlEvent::RateLimited(
+            url.clone(),
+            Some(Duration::from_secs(10)),
+        ));
 
         assert_eq!(widget.scanned_links.len(), 1);
         assert_eq!(widget.scanned_links[0].url, url);
@@ -352,7 +379,9 @@ mod tests {
     fn shows_most_recent_urls_when_list_overflows() {
         let mut widget = empty_widget();
         for i in 0..5 {
-            widget.handle_events(CrawlEvent::UrlVisited(format!("https://example.com/{i}")));
+            widget.handle_events(CrawlEvent::UrlDiscovered(format!(
+                "https://example.com/{i}"
+            )));
         }
 
         // height 6 => 1 outer title + 2 list borders + 2 visible list rows + 1 footer

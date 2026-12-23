@@ -2,8 +2,12 @@ use std::time::Duration;
 
 use cyber_scanner::{
     core::config::Config,
-    scanner::crawler::{CrawlEvent, Crawler},
+    scanner::crawler::{
+        CrawlEvent::{UrlDiscovered, UrlVisited},
+        Crawler,
+    },
 };
+use reqwest::StatusCode;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
@@ -71,7 +75,18 @@ async fn crawl_fetches_the_seed_and_its_discovered_link() {
         assert!(expected_paths.contains(&path.as_str()))
     }
 
+    let mut events = Vec::new();
     while let Ok(event) = receiver.try_recv() {
-        assert!(matches!(event, CrawlEvent::UrlVisited(_)));
+        events.push(event);
     }
+    let mut events = events.iter();
+    assert!(matches!(
+        events.next().unwrap(),
+        UrlVisited(_, StatusCode::OK)
+    ));
+    assert!(matches!(events.next().unwrap(), UrlDiscovered(_)));
+    assert!(matches!(
+        events.next().unwrap(),
+        UrlVisited(_, StatusCode::OK)
+    ));
 }
